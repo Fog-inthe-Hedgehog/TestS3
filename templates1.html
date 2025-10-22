@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MinIO Multipart File Manager</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #2c3e50 0%, #3498db 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            opacity: 0.9;
+            font-size: 1.1em;
+        }
+
+        .content {
+            padding: 30px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+        }
+
+        @media (max-width: 768px) {
+            .content {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .section {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 25px;
+            border: 1px solid #e9ecef;
+        }
+
+        .section h2 {
+            color: #2c3e50;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+            font-size: 1.5em;
+        }
+
+        .upload-area {
+            border: 3px dashed #3498db;
+            border-radius: 10px;
+            padding: 40px 20px;
+            text-align: center;
+            background: #f8f9fa;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .upload-area:hover {
+            background: #e3f2fd;
+            border-color: #2980b9;
+        }
+
+        .upload-area.dragover {
+            background: #e3f2fd;
+            border-color: #2980b9;
+            transform: scale(1.02);
+        }
+
+        .upload-icon {
+            font-size: 3em;
+            color: #3498db;
+            margin-bottom: 15px;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .btn {
+            background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1em;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            text-decoration: none;
+            display: inline-block;
+            margin: 5px;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(52, 152, 219, 0.4);
+        }
+
+        .btn:disabled {
+            background: #95a5a6;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        .btn-danger {
+            background: linear-gradient(135deg, #e74c3c 0%, #c0392b 100%);
+        }
+
+        .btn-danger:hover {
+            box-shadow: 0 5px 15px rgba(231, 76, 60, 0.4);
+        }
+
+        .btn-success {
+            background: linear-gradient(135deg, #27ae60 0%, #229954 100%);
+        }
+
+        .btn-success:hover {
+            box-shadow: 0 5px 15px rgba(39, 174, 96, 0.4);
+        }
+
+        .btn-warning {
+            background: linear-gradient(135deg, #f39c12 0%, #e67e22 100%);
+        }
+
+        .btn-warning:hover {
+            box-shadow: 0 5px 15px rgba(243, 156, 18, 0.4);
+        }
+
+        .file-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .file-item {
+            background: white;
+            border: 1px solid #e9ecef;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+
+        .file-item:hover {
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            transform: translateY(-2px);
+        }
+
+        .file-info {
+            flex: 1;
+        }
+
+        .file-name {
+            font-weight: 600;
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+
+        .file-meta {
+            font-size: 0.85em;
+            color: #7f8c8d;
+        }
+
+        .file-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .message {
+            padding: 15px;
+            border-radius: 8px;
+            margin: 15px 0;
+            text-align: center;
+            font-weight: 600;
+        }
+
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .message.info {
+            background: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+
+        .message.warning {
+            background: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeaa7;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            padding: 20px;
+        }
+
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 15px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .empty-state {
+            text-align: center;
+            color: #7f8c8d;
+            padding: 40px 20px;
+        }
+
+        .empty-state i {
+            font-size: 3em;
+            margin-bottom: 15px;
+            opacity: 0.5;
+        }
+
+        .progress-container {
+            margin: 20px 0;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background: #ecf0f1;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(135deg, #27ae60 0%, #2ecc71 100%);
+            transition: width 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 0.8em;
+            font-weight: bold;
+        }
+
+        .upload-status {
+            margin-top: 15px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 8px;
+            border-left: 4px solid #3498db;
+        }
+
+        .part-status {
+            display: flex;
+            align-items: center;
+            margin: 5px 0;
+            padding: 5px;
+            border-radius: 4px;
+        }
+
+        .part-status.success {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .part-status.error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .part-status.uploading {
+            background: #d1ecf1;
+            color: #0c5460;
+        }
+
+        .status-icon {
+            margin-right: 8px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>📁 MinIO Multipart Upload</h1>
+            <p>Загрузка файлов через multipart upload</p>
+        </div>
+
+        <div class="content">
+            <!-- Секция загрузки файлов -->
+            <div class="section">
+                <h2>📤 Multipart Загрузка</h2>
+                <div class="upload-area" id="uploadArea">
+                    <div class="upload-icon">📁</div>
+                    <h3>Перетащите файл сюда</h3>
+                    <p>или</p>
+                    <button class="btn" onclick="document.getElementById('fileInput').click()">
+                        Выберите файл
+                    </button>
+                    <input type="file" id="fileInput" class="file-input" onchange="handleFileSelect(this.files)">
+                </div>
+
+                <div id="uploadControls" style="display: none; margin-top: 20px;">
+                    <button class="btn btn-success" onclick="startMultipartUpload()" id="startUploadBtn">
+                        🚀 Начать загрузку
+                    </button>
+                    <button class="btn btn-warning" onclick="cancelUpload()" id="cancelUploadBtn" style="display: none;">
+                        ❌ Отменить загрузку
+                    </button>
+                </div>
+
+                <div class="progress-container" id="progressContainer" style="display: none;">
+                    <div class="progress-bar">
+                        <div class="progress-fill" id="progressFill" style="width: 0%">0%</div>
+                    </div>
+                    <div id="uploadStatus" class="upload-status"></div>
+                </div>
+
+                <div id="uploadMessage"></div>
+            </div>
+
+            <!-- Секция списка файлов -->
+            <div class="section">
+                <h2>📋 Список файлов</h2>
+                <button class="btn" onclick="loadFiles()">🔄 Обновить список</button>
+
+                <div class="loading" id="loadingFiles">
+                    <div class="spinner"></div>
+                    <p>Загрузка файлов...</p>
+                </div>
+
+                <div class="file-list" id="fileList">
+                    <!-- Файлы будут загружены здесь -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Элементы DOM
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const uploadMessage = document.getElementById('uploadMessage');
+        const uploadControls = document.getElementById('uploadControls');
+        const progressContainer = document.getElementById('progressContainer');
+        const progressFill = document.getElementById('progressFill');
+        const uploadStatus = document.getElementById('uploadStatus');
+        const fileList = document.getElementById('fileList');
+        const loadingFiles = document.getElementById('loadingFiles');
+        const startUploadBtn = document.getElementById('startUploadBtn');
+        const cancelUploadBtn = document.getElementById('cancelUploadBtn');
+
+        // Переменные состояния
+        let currentFile = null;
+        let currentUploadId = null;
+        let uploadedParts = [];
+        let isUploading = false;
+        const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB chunks
+
+        // Обработчики drag and drop
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            handleFileSelect(e.dataTransfer.files);
+        });
+
+        // Обработка выбора файла
+        function handleFileSelect(files) {
+            if (files.length === 0) return;
+
+            currentFile = files[0];
+            uploadControls.style.display = 'block';
+
+            showMessage(`✅ Выбран файл: ${currentFile.name}<br>Размер: ${formatFileSize(currentFile.size)}`, 'info');
+        }
+
+        // Загрузка одной части - ИСПРАВЛЕННАЯ ВЕРСИЯ
+        async function uploadPart(partNumber, chunk, presignedUrl) {
+            console.log(`Uploading part ${partNumber} to: ${presignedUrl}`);
+
+            const response = await fetch(presignedUrl, {
+                method: 'PUT',
+                body: chunk,
+                headers: {
+                    'Content-Type': 'application/octet-stream'
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error(`Ошибка загрузки части ${partNumber}: ${response.status} ${response.statusText}`);
+            }
+
+            // Получаем ETag из заголовков ответа
+            const etag = response.headers.get('ETag');
+            console.log(`Part ${partNumber} uploaded successfully, ETag: ${etag}`);
+
+            if (!etag) {
+                throw new Error(`Не получен ETag для части ${partNumber}`);
+            }
+
+            // Убираем кавычки из ETag если они есть
+            return etag.replace(/"/g, '');
+        }
+
+        // Начало multipart загрузки - ДОБАВЛЕН ДЕБАГГИНГ
+        async function startMultipartUpload() {
+            if (!currentFile) {
+                showMessage('❌ Файл не выбран', 'error');
+                return;
+            }
+
+            try {
+                isUploading = true;
+                startUploadBtn.disabled = true;
+                cancelUploadBtn.style.display = 'inline-block';
+                progressContainer.style.display = 'block';
+
+                // 1. Инициализация multipart upload
+                showMessage('⏳ Инициализация загрузки...', 'info');
+                const initiateResponse = await fetch('/multipart/initiate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        object_name: currentFile.name
+                    })
+                });
+
+                if (!initiateResponse.ok) {
+                    const errorData = await initiateResponse.json();
+                    throw new Error(errorData.detail || 'Ошибка инициализации загрузки');
+                }
+
+                const initiateData = await initiateResponse.json();
+                currentUploadId = initiateData.upload_id;
+                console.log('Upload ID:', currentUploadId);
+                showMessage(`✅ Инициализация успешна`, 'success');
+
+                // 2. Расчет количества частей
+                const partsCount = Math.ceil(currentFile.size / CHUNK_SIZE);
+                showMessage(`📦 Файл разделен на ${partsCount} частей`, 'info');
+                console.log('Parts count:', partsCount, 'File size:', currentFile.size);
+
+                // 3. Получение presigned URLs
+                showMessage('🔗 Получение ссылок для загрузки...', 'info');
+                const urlsResponse = await fetch(`/multipart/presigned-urls?object_name=${encodeURIComponent(currentFile.name)}&upload_id=${currentUploadId}&parts_count=${partsCount}`);
+
+                if (!urlsResponse.ok) {
+                    const errorData = await urlsResponse.json();
+                    throw new Error(errorData.detail || 'Ошибка получения ссылок для загрузки');
+                }
+
+                const urlsData = await urlsResponse.json();
+                const presignedUrls = urlsData.urls;
+                console.log('Presigned URLs:', presignedUrls);
+                showMessage(`✅ Получено ${presignedUrls.length} ссылок для загрузки`, 'success');
+
+                // 4. Загрузка частей
+                uploadedParts = [];
+                uploadStatus.innerHTML = '<strong>Статус загрузки частей:</strong>';
+
+                for (let partNumber = 1; partNumber <= partsCount; partNumber++) {
+                    if (!isUploading) {
+                        console.log('Upload cancelled by user');
+                        break;
+                    }
+
+                    const start = (partNumber - 1) * CHUNK_SIZE;
+                    const end = Math.min(start + CHUNK_SIZE, currentFile.size);
+                    const chunk = currentFile.slice(start, end);
+
+                    // Обновление статуса
+                    const partStatus = document.createElement('div');
+                    partStatus.className = 'part-status uploading';
+                    partStatus.innerHTML = `<span class="status-icon">⏳</span> Часть ${partNumber}: загрузка...`;
+                    uploadStatus.appendChild(partStatus);
+
+                    try {
+                        console.log(`Starting upload of part ${partNumber}`);
+                        const etag = await uploadPart(partNumber, chunk, presignedUrls[partNumber - 1]);
+
+                        uploadedParts.push({
+                            PartNumber: partNumber,
+                            ETag: etag
+                        });
+
+                        console.log(`Part ${partNumber} completed, ETag: ${etag}`);
+                        partStatus.className = 'part-status success';
+                        partStatus.innerHTML = `<span class="status-icon">✅</span> Часть ${partNumber}: успешно (ETag: ${etag.substring(0, 8)}...)`;
+
+                    } catch (error) {
+                        console.error(`Error uploading part ${partNumber}:`, error);
+                        partStatus.className = 'part-status error';
+                        partStatus.innerHTML = `<span class="status-icon">❌</span> Часть ${partNumber}: ошибка - ${error.message}`;
+                        throw error;
+                    }
+
+                    // Обновление прогресса
+                    const progress = Math.round((partNumber / partsCount) * 100);
+                    progressFill.style.width = `${progress}%`;
+                    progressFill.textContent = `${progress}%`;
+                }
+
+                if (isUploading && uploadedParts.length === partsCount) {
+                    // 5. Завершение multipart upload
+                    showMessage('✅ Все части загружены. Завершение загрузки...', 'info');
+                    console.log('Completing upload with parts:', uploadedParts);
+                    await completeMultipartUpload();
+
+                    showMessage('✅ Файл успешно загружен!', 'success');
+                    resetUploadState();
+                    loadFiles(); // Обновляем список файлов
+                } else if (!isUploading) {
+                    showMessage('⚠️ Загрузка отменена пользователем', 'warning');
+                } else {
+                    throw new Error(`Загружено только ${uploadedParts.length} из ${partsCount} частей`);
+                }
+
+            } catch (error) {
+                console.error('Upload error:', error);
+                if (isUploading) {
+                    showMessage(`❌ Ошибка загрузки: ${error.message}`, 'error');
+                    await abortMultipartUpload();
+                }
+                resetUploadState();
+            }
+        }
+
+        // Завершение multipart upload - ИСПРАВЛЕННАЯ ВЕРСИЯ
+        async function completeMultipartUpload() {
+            console.log('Sending complete request with:', {
+                object_name: currentFile.name,
+                upload_id: currentUploadId,
+                parts: uploadedParts
+            });
+
+            const response = await fetch('/multipart/complete', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    object_name: currentFile.name,
+                    upload_id: currentUploadId,
+                    parts: uploadedParts
+                })
+            });
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.detail || 'Ошибка завершения загрузки');
+            }
+
+            const result = await response.json();
+            console.log('Complete upload response:', result);
+        }
+
+        // Отмена multipart upload
+        async function abortMultipartUpload() {
+            if (!currentUploadId) return;
+
+            try {
+                console.log('Aborting upload:', currentUploadId);
+                const response = await fetch('/multipart/abort', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        object_name: currentFile.name,
+                        upload_id: currentUploadId
+                    })
+                });
+
+                if (response.ok) {
+                    showMessage('⚠️ Загрузка отменена', 'warning');
+                } else {
+                    const errorData = await response.json();
+                    console.error('Abort error:', errorData);
+                }
+            } catch (error) {
+                console.error('Ошибка при отмене загрузки:', error);
+            }
+        }
+
+        // Сброс состояния загрузки
+        function resetUploadState() {
+            currentFile = null;
+            currentUploadId = null;
+            uploadedParts = [];
+            isUploading = false;
+            uploadControls.style.display = 'none';
+            progressContainer.style.display = 'none';
+            progressFill.style.width = '0%';
+            progressFill.textContent = '0%';
+            uploadStatus.innerHTML = '';
+            startUploadBtn.disabled = false;
+            cancelUploadBtn.style.display = 'none';
+        }
+
+        // Загрузка списка файлов (остальные функции остаются без изменений)
+        async function loadFiles() {
+            loadingFiles.style.display = 'block';
+            fileList.innerHTML = '';
+
+            try {
+                const response = await fetch('/files');
+                const result = await response.json();
+
+                if (response.ok) {
+                    displayFiles(result.files);
+                } else {
+                    showMessageInList('❌ Ошибка загрузки списка файлов', 'error');
+                }
+            } catch (error) {
+                showMessageInList('❌ Ошибка сети: ' + error.message, 'error');
+            } finally {
+                loadingFiles.style.display = 'none';
+            }
+        }
+
+        // Отображение списка файлов
+        function displayFiles(files) {
+            if (files.length === 0) {
+                fileList.innerHTML = `
+                    <div class="empty-state">
+                        <div>📭</div>
+                        <h3>Файлы не найдены</h3>
+                        <p>Загрузите первый файл чтобы начать</p>
+                    </div>
+                `;
+                return;
+            }
+
+            fileList.innerHTML = files.map(file => `
+                <div class="file-item">
+                    <div class="file-info">
+                        <div class="file-name">${file.name}</div>
+                        <div class="file-meta">
+                            Размер: ${formatFileSize(file.size)} |
+                            Изменен: ${new Date(file.last_modified).toLocaleString()}
+                        </div>
+                    </div>
+                    <div class="file-actions">
+                        <button class="btn btn-success" onclick="downloadFile('${file.name}')">
+                            📥 Скачать
+                        </button>
+                        <button class="btn" onclick="getPresignedUrl('${file.name}')">
+                            🔗 Ссылка
+                        </button>
+                        <button class="btn btn-danger" onclick="deleteFile('${file.name}')">
+                            🗑️ Удалить
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Скачивание файла
+        async function downloadFile(filename) {
+            try {
+                const response = await fetch(`/download/${encodeURIComponent(filename)}`);
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+
+                    showMessage('✅ Файл скачан', 'success');
+                } else {
+                    const error = await response.json();
+                    showMessage('❌ Ошибка: ' + error.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка сети: ' + error.message, 'error');
+            }
+        }
+
+        // Получение временной ссылки
+        async function getPresignedUrl(filename) {
+            try {
+                const response = await fetch(`/presigned-url/${encodeURIComponent(filename)}`);
+                const result = await response.json();
+
+                if (response.ok) {
+                    await navigator.clipboard.writeText(result.url);
+                    showMessage('✅ Ссылка скопирована в буфер обмена', 'success');
+                    window.open(result.url, '_blank');
+                } else {
+                    showMessage('❌ Ошибка: ' + result.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка: ' + error.message, 'error');
+            }
+        }
+
+        // Удаление файла
+        async function deleteFile(filename) {
+            if (!confirm(`Вы уверены, что хотите удалить файл "${filename}"?`)) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`/files/${encodeURIComponent(filename)}`, {
+                    method: 'DELETE'
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('✅ ' + result.message, 'success');
+                    loadFiles();
+                } else {
+                    showMessage('❌ Ошибка: ' + result.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка сети: ' + error.message, 'error');
+            }
+        }
+
+        // Вспомогательные функции
+        function showMessage(text, type) {
+            uploadMessage.innerHTML = `<div class="message ${type}">${text}</div>`;
+        }
+
+        function showMessageInList(text, type) {
+            fileList.innerHTML = `<div class="message ${type}">${text}</div>`;
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        // Загружаем файлы при загрузке страницы
+        document.addEventListener('DOMContentLoaded', loadFiles);
+    </script>
+</body>
+</html>

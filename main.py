@@ -1,11 +1,17 @@
+from datetime import timedelta
+from typing import List
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse
 from minio import Minio
 from minio.error import S3Error
 import uuid
 import io
-from config import settings
 
+
+from pydantic import BaseModel
+from config import settings
+import logging
+logger = logging.getLogger(__name__)
 app = FastAPI(title="MinIO FastAPI Example")
 
 # Инициализация MinIO клиента
@@ -18,6 +24,31 @@ minio_client = Minio(
 
 # Базовый bucket для приложения
 BUCKET_NAME = "my-app-bucket"
+
+class Part(BaseModel):
+    PartNumber: int
+    ETag: str
+
+class PresignedUrlsResponse(BaseModel):
+    upload_id: str
+    urls: List[str]
+
+class InitiateUploadRequest(BaseModel):
+    object_name: str
+
+class CompleteUploadRequest(BaseModel):
+    object_name: str
+    upload_id: str
+    parts: List[Part]
+
+class AbortUploadRequest(BaseModel):
+    object_name: str
+    upload_id: str
+
+class PresignedUrlsRequest(BaseModel):
+    object_name: str
+    upload_id: str
+    parts_count: int
 
 @app.on_event("startup")
 async def startup_event():
@@ -32,13 +63,79 @@ async def startup_event():
 # HTML интерфейс
 @app.get("/", response_class=HTMLResponse)
 async def read_root():
-    with open("templates.html", "r", encoding="utf-8") as f:
+    with open("templates1.html", "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
-    
+
 @app.get("/")
 async def root():
     return {"message": "MinIO FastAPI Example"}
 
+
+
+@app.post("/multipart/initiate")
+def initiate_multipart_upload(request: InitiateUploadRequest):
+    try:
+        # Инициализация multipart upload
+        upload_id = minio_client._create_multipart_upload(
+            bucket_name=BUCKET_NAME,
+            object_name=request.object_name,
+            headers={}
+        )
+        return {"upload_id": upload_id}
+    except S3Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    
+@app.get("/multipart/presigned-urls")
+def get_presigned_urls(object_name: str, upload_id: str, parts_count: int):
+    try:
+        urls = []
+        for part_number in range(1, parts_count + 1):
+            url = minio_client.get_presigned_url(
+                "PUT",
+                BUCKET_NAME,
+                object_name,
+                expires=timedelta(hours=1),
+                extra_query_params={
+                    "partNumber": str(part_number),
+                    "uploadId": upload_id
+                }
+            )
+            urls.append(url)
+        return PresignedUrlsResponse(upload_id=upload_id, urls=urls)
+    except S3Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+
+@app.post("/multipart/complete")
+def complete_multipart_upload(request: CompleteUploadRequest):
+    try:
+        # Форматируем части для MinIO
+        parts_info = {
+            "Parts": [{"PartNumber": p.PartNumber, "ETag": p.ETag} for p in request.parts]
+        }
+
+        minio_client._complete_multipart_upload(
+            bucket_name=BUCKET_NAME,
+            object_name=request.object_name,
+            upload_id=request.upload_id,
+            parts_info=parts_info
+        )
+        return {"message": "Multipart upload completed"}
+    except S3Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+
+@app.post("/multipart/abort")
+def abort_multipart_upload(request: AbortUploadRequest):
+    try:
+        minio_client._abort_multipart_upload(
+            bucket_name=BUCKET_NAME,
+            object_name=request.object_name,
+            upload_id=request.upload_id
+        )
+        return {"message": "Multipart upload aborted"}
+    except S3Error as err:
+        raise HTTPException(status_code=500, detail=str(err))
+
+#Загрузка через io.Bytes
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
     """Загрузка файла в MinIO"""
