@@ -426,35 +426,31 @@
             showMessage(`✅ Выбран файл: ${currentFile.name}<br>Размер: ${formatFileSize(currentFile.size)}`, 'info');
         }
 
-        // Загрузка одной части - ИСПРАВЛЕННАЯ ВЕРСИЯ
-        async function uploadPart(partNumber, chunk, presignedUrl) {
-            console.log(`Uploading part ${partNumber} to: ${presignedUrl}`);
+         // НОВАЯ ФУНКЦИЯ: Загрузка части через сервер
+        async function uploadPart(partNumber, chunk, objectName, uploadId) {
+            console.log(`Uploading part ${partNumber} through server`);
 
-            const response = await fetch(presignedUrl, {
-                method: 'PUT',
-                body: chunk,
-                headers: {
-                    'Content-Type': 'application/octet-stream'
-                }
+            const formData = new FormData();
+            const blob = new Blob([chunk], { type: 'application/octet-stream' });
+            formData.append('file', blob, `part-${partNumber}`);
+
+            const response = await fetch(`/multipart/upload-part?object_name=${encodeURIComponent(objectName)}&upload_id=${uploadId}&part_number=${partNumber}`, {
+                method: 'POST',
+                body: formData
             });
 
             if (!response.ok) {
-                throw new Error(`Ошибка загрузки части ${partNumber}: ${response.status} ${response.statusText}`);
+                const errorData = await response.json();
+                throw new Error(`Ошибка загрузки части ${partNumber}: ${errorData.detail || response.statusText}`);
             }
 
-            // Получаем ETag из заголовков ответа
-            const etag = response.headers.get('ETag');
-            console.log(`Part ${partNumber} uploaded successfully, ETag: ${etag}`);
+            const result = await response.json();
+            console.log(`Part ${partNumber} uploaded successfully:`, result);
 
-            if (!etag) {
-                throw new Error(`Не получен ETag для части ${partNumber}`);
-            }
-
-            // Убираем кавычки из ETag если они есть
-            return etag.replace(/"/g, '');
+            return result.ETag;
         }
 
-        // Начало multipart загрузки - ДОБАВЛЕН ДЕБАГГИНГ
+        // ОБНОВЛЕННАЯ функция загрузки
         async function startMultipartUpload() {
             if (!currentFile) {
                 showMessage('❌ Файл не выбран', 'error');
@@ -494,21 +490,7 @@
                 showMessage(`📦 Файл разделен на ${partsCount} частей`, 'info');
                 console.log('Parts count:', partsCount, 'File size:', currentFile.size);
 
-                // 3. Получение presigned URLs
-                showMessage('🔗 Получение ссылок для загрузки...', 'info');
-                const urlsResponse = await fetch(`/multipart/presigned-urls?object_name=${encodeURIComponent(currentFile.name)}&upload_id=${currentUploadId}&parts_count=${partsCount}`);
-
-                if (!urlsResponse.ok) {
-                    const errorData = await urlsResponse.json();
-                    throw new Error(errorData.detail || 'Ошибка получения ссылок для загрузки');
-                }
-
-                const urlsData = await urlsResponse.json();
-                const presignedUrls = urlsData.urls;
-                console.log('Presigned URLs:', presignedUrls);
-                showMessage(`✅ Получено ${presignedUrls.length} ссылок для загрузки`, 'success');
-
-                // 4. Загрузка частей
+                // 3. Загрузка частей через сервер
                 uploadedParts = [];
                 uploadStatus.innerHTML = '<strong>Статус загрузки частей:</strong>';
 
@@ -529,8 +511,10 @@
                     uploadStatus.appendChild(partStatus);
 
                     try {
-                        console.log(`Starting upload of part ${partNumber}`);
-                        const etag = await uploadPart(partNumber, chunk, presignedUrls[partNumber - 1]);
+                        console.log(`Starting upload of part ${partNumber}, size: ${chunk.size} bytes`);
+
+                        // Используем серверную загрузку для получения реального ETag
+                        const etag = await uploadPart(partNumber, chunk, currentFile.name, currentUploadId);
 
                         uploadedParts.push({
                             PartNumber: partNumber,
@@ -539,7 +523,7 @@
 
                         console.log(`Part ${partNumber} completed, ETag: ${etag}`);
                         partStatus.className = 'part-status success';
-                        partStatus.innerHTML = `<span class="status-icon">✅</span> Часть ${partNumber}: успешно (ETag: ${etag.substring(0, 8)}...)`;
+                        partStatus.innerHTML = `<span class="status-icon">✅</span> Часть ${partNumber}: успешно`;
 
                     } catch (error) {
                         console.error(`Error uploading part ${partNumber}:`, error);
@@ -555,16 +539,24 @@
                 }
 
                 if (isUploading && uploadedParts.length === partsCount) {
-                    // 5. Завершение multipart upload
+                    // 4. Завершение multipart upload
                     showMessage('✅ Все части загружены. Завершение загрузки...', 'info');
                     console.log('Completing upload with parts:', uploadedParts);
-                    await completeMultipartUpload();
 
-                    showMessage('✅ Файл успешно загружен!', 'success');
+                    try {
+                        await completeMultipartUpload();
+                        showMessage('✅ Файл успешно загружен!', 'success');
+                    } catch (completeError) {
+                        console.error('Complete upload error:', completeError);
+                        showMessage(`❌ Ошибка завершения загрузки: ${completeError.message}`, 'error');
+                        await abortMultipartUpload();
+                    }
+
                     resetUploadState();
-                    loadFiles(); // Обновляем список файлов
+                    loadFiles();
                 } else if (!isUploading) {
                     showMessage('⚠️ Загрузка отменена пользователем', 'warning');
+                    await abortMultipartUpload();
                 } else {
                     throw new Error(`Загружено только ${uploadedParts.length} из ${partsCount} частей`);
                 }
