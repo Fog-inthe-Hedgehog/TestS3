@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "minio-fastapi-app"
 version = "0.1.0"
-description = "FastAPI application for file upload to MinIO"
+description = "FastAPI application with MinIO integration"
 authors = ["Your Name <your.email@example.com>"]
 package-mode = false
 
@@ -11,15 +11,13 @@ fastapi = "^0.104.1"
 uvicorn = "^0.24.0"
 minio = "^7.1.16"
 python-multipart = "^0.0.6"
-python-dotenv = "^1.0.0"
-aiofiles = "^23.2.1"
-pydantic = "^2.12.3"
-pydantic-settings = "^2.11.0"
-urllib3 = "^2.5.0"
+pydantic = "^2.5.0"
+pydantic-settings = "^2.1.0"
 
 [tool.poetry.group.dev.dependencies]
-pytest = "^7.4.3"
-pytest-asyncio = "^0.21.1"
+pytest = "^7.4.0"
+pytest-asyncio = "^0.21.0"
+httpx = "^0.25.0"
 
 [build-system]
 requires = ["poetry-core"]

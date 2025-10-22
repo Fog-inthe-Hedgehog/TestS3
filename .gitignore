@@ -1,2 +1,19 @@
-/.env
-/.venv
+# Virtual environment
+.venv/
+venv/
+
+# Environment variables
+.env
+.env.local
+
+# Poetry
+poetry.lock
+
+# MinIO data
+minio_data/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd

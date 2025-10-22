@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MinIO File Manager</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #2c3e50 0%, #3498db 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            opacity: 0.9;
+            font-size: 1.1em;
+        }
+
+        .content {
+            padding: 30px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+        }
+
+        @media (max-width: 768px) {
+            .content {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .section {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 25px;
+            border: 1px solid #e9ecef;
+        }
+
+        .section h2 {
+            color: #2c3e50;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+            font-size: 1.5em;
+        }
+
+        .upload-area {
+            border: 3px dashed #3498db;
+            border-radius: 10px;
+            padding: 40px 20px;
+            text-align: center;
+            background: #f8f9fa;
+            transition: all 0.3s ease;
+            cursor: pointer;
+        }
+
+        .upload-area:hover {
+            background: #e3f2fd;
+            border-color: #2980b9;
+        }
+
+        .upload-area.dragover {
+            background: #e3f2fd;
+            border-color: #2980b9;
+            transform: scale(1.02);
+        }
+
+        .upload-icon {
+            font-size: 3em;
+            color: #3498db;
+            margin-bottom: 15px;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .btn {
+            background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1em;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            text-decoration: none;
+            display: inline-block;
+            margin: 5px;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(52, 152, 219, 0.4);
+        }
+
+        .btn-danger {
+            background: linear-gradient(135deg, #e74c3c 0%, #c0392b 100%);
+        }
+
+        .btn-danger:hover {
+            box-shadow: 0 5px 15px rgba(231, 76, 60, 0.4);
+        }
+
+        .btn-success {
+            background: linear-gradient(135deg, #27ae60 0%, #229954 100%);
+        }
+
+        .btn-success:hover {
+            box-shadow: 0 5px 15px rgba(39, 174, 96, 0.4);
+        }
+
+        .file-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .file-item {
+            background: white;
+            border: 1px solid #e9ecef;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+
+        .file-item:hover {
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            transform: translateY(-2px);
+        }
+
+        .file-info {
+            flex: 1;
+        }
+
+        .file-name {
+            font-weight: 600;
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+
+        .file-meta {
+            font-size: 0.85em;
+            color: #7f8c8d;
+        }
+
+        .file-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .message {
+            padding: 15px;
+            border-radius: 8px;
+            margin: 15px 0;
+            text-align: center;
+            font-weight: 600;
+        }
+
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            padding: 20px;
+        }
+
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 15px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .empty-state {
+            text-align: center;
+            color: #7f8c8d;
+            padding: 40px 20px;
+        }
+
+        .empty-state i {
+            font-size: 3em;
+            margin-bottom: 15px;
+            opacity: 0.5;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>📁 MinIO File Manager</h1>
+            <p>Управление файлами в объектном хранилище</p>
+        </div>
+
+        <div class="content">
+            <!-- Секция загрузки файлов -->
+            <div class="section">
+                <h2>📤 Загрузить файл</h2>
+                <div class="upload-area" id="uploadArea">
+                    <div class="upload-icon">📁</div>
+                    <h3>Перетащите файлы сюда</h3>
+                    <p>или</p>
+                    <button class="btn" onclick="document.getElementById('fileInput').click()">
+                        Выберите файл
+                    </button>
+                    <input type="file" id="fileInput" class="file-input" onchange="handleFileSelect(this.files)">
+                </div>
+                <div id="uploadMessage"></div>
+            </div>
+
+            <!-- Секция списка файлов -->
+            <div class="section">
+                <h2>📋 Список файлов</h2>
+                <button class="btn" onclick="loadFiles()">🔄 Обновить список</button>
+
+                <div class="loading" id="loadingFiles">
+                    <div class="spinner"></div>
+                    <p>Загрузка файлов...</p>
+                </div>
+
+                <div class="file-list" id="fileList">
+                    <!-- Файлы будут загружены здесь -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Элементы DOM
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const uploadMessage = document.getElementById('uploadMessage');
+        const fileList = document.getElementById('fileList');
+        const loadingFiles = document.getElementById('loadingFiles');
+
+        // Обработчики drag and drop
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            handleFileSelect(e.dataTransfer.files);
+        });
+
+        // Обработка выбора файла
+        function handleFileSelect(files) {
+            if (files.length === 0) return;
+
+            const file = files[0];
+            uploadFile(file);
+        }
+
+        // Загрузка файла на сервер
+        async function uploadFile(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                showMessage('⏳ Загрузка файла...', '');
+
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('✅ ' + result.message, 'success');
+                    fileInput.value = '';
+                    loadFiles(); // Обновляем список файлов
+                } else {
+                    showMessage('❌ Ошибка: ' + result.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка сети: ' + error.message, 'error');
+            }
+        }
+
+        // Загрузка списка файлов
+        async function loadFiles() {
+            loadingFiles.style.display = 'block';
+            fileList.innerHTML = '';
+
+            try {
+                const response = await fetch('/files');
+                const result = await response.json();
+
+                if (response.ok) {
+                    displayFiles(result.files);
+                } else {
+                    showMessageInList('❌ Ошибка загрузки списка файлов', 'error');
+                }
+            } catch (error) {
+                showMessageInList('❌ Ошибка сети: ' + error.message, 'error');
+            } finally {
+                loadingFiles.style.display = 'none';
+            }
+        }
+
+        // Отображение списка файлов
+        function displayFiles(files) {
+            if (files.length === 0) {
+                fileList.innerHTML = `
+                    <div class="empty-state">
+                        <div>📭</div>
+                        <h3>Файлы не найдены</h3>
+                        <p>Загрузите первый файл чтобы начать</p>
+                    </div>
+                `;
+                return;
+            }
+
+            fileList.innerHTML = files.map(file => `
+                <div class="file-item">
+                    <div class="file-info">
+                        <div class="file-name">${file.name}</div>
+                        <div class="file-meta">
+                            Размер: ${formatFileSize(file.size)} |
+                            Изменен: ${new Date(file.last_modified).toLocaleString()}
+                        </div>
+                    </div>
+                    <div class="file-actions">
+                        <button class="btn btn-success" onclick="downloadFile('${file.name}')">
+                            📥 Скачать
+                        </button>
+                        <button class="btn" onclick="getPresignedUrl('${file.name}')">
+                            🔗 Ссылка
+                        </button>
+                        <button class="btn btn-danger" onclick="deleteFile('${file.name}')">
+                            🗑️ Удалить
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Скачивание файла
+        async function downloadFile(filename) {
+            try {
+                const response = await fetch(`/download/${encodeURIComponent(filename)}`);
+
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+
+                    showMessage('✅ Файл скачан', 'success');
+                } else {
+                    const error = await response.json();
+                    showMessage('❌ Ошибка: ' + error.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка сети: ' + error.message, 'error');
+            }
+        }
+
+        // Получение временной ссылки
+        async function getPresignedUrl(filename) {
+            try {
+                const response = await fetch(`/presigned-url/${encodeURIComponent(filename)}`);
+                const result = await response.json();
+
+                if (response.ok) {
+                    // Копируем ссылку в буфер обмена
+                    await navigator.clipboard.writeText(result.url);
+                    showMessage('✅ Ссылка скопирована в буфер обмена', 'success');
+
+                    // Также открываем в новом окне
+                    window.open(result.url, '_blank');
+                } else {
+                    showMessage('❌ Ошибка: ' + result.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка: ' + error.message, 'error');
+            }
+        }
+
+        // Удаление файла
+        async function deleteFile(filename) {
+            if (!confirm(`Вы уверены, что хотите удалить файл "${filename}"?`)) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`/files/${encodeURIComponent(filename)}`, {
+                    method: 'DELETE'
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    showMessage('✅ ' + result.message, 'success');
+                    loadFiles(); // Обновляем список
+                } else {
+                    showMessage('❌ Ошибка: ' + result.detail, 'error');
+                }
+            } catch (error) {
+                showMessage('❌ Ошибка сети: ' + error.message, 'error');
+            }
+        }
+
+        // Вспомогательные функции
+        function showMessage(text, type) {
+            uploadMessage.innerHTML = `<div class="message ${type}">${text}</div>`;
+            setTimeout(() => {
+                uploadMessage.innerHTML = '';
+            }, 5000);
+        }
+
+        function showMessageInList(text, type) {
+            fileList.innerHTML = `<div class="message ${type}">${text}</div>`;
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        // Загружаем файлы при загрузке страницы
+        document.addEventListener('DOMContentLoaded', loadFiles);
+    </script>
+</body>
+</html>
