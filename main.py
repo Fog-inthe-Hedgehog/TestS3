@@ -9,6 +9,12 @@ import io
 from pydantic import BaseModel
 from config import settings
 import logging
+import boto3
+from botocore.client import Config
+from botocore.auth import SigV4Auth
+from botocore.awsrequest import AWSRequest
+from botocore.session import Session
+from urllib.parse import urlparse, urlunparse, parse_qs, urlencode
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title="MinIO FastAPI Example")
@@ -19,6 +25,15 @@ minio_client = Minio(
     access_key=settings.minio_access_key,
     secret_key=settings.minio_secret_key,
     secure=settings.minio_secure
+)
+
+# Инициализация boto3 S3 клиента для генерации presigned URLs
+s3_client = boto3.client(
+    's3',
+    endpoint_url=f"{'https' if settings.minio_secure else 'http'}://{settings.minio_endpoint}",
+    aws_access_key_id=settings.minio_access_key,
+    aws_secret_access_key=settings.minio_secret_key,
+    config=Config(signature_version='s3v4')
 )
 
 # Базовый bucket для приложения
@@ -59,7 +74,7 @@ async def startup_event():
 # HTML интерфейс
 @app.get("/", response_class=HTMLResponse)
 async def read_root():
-    with open("templates.html", "r", encoding="utf-8") as f:
+    with open("templates1.html", "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
 
 @app.get("/api")
@@ -79,6 +94,72 @@ def initiate_multipart_upload(request: InitiateUploadRequest):
         return {"upload_id": upload_id}
     except S3Error as err:
         print(f"Initiate error: {err}")
+        raise HTTPException(status_code=500, detail=str(err))
+
+@app.get("/multipart/presigned-urls")
+def get_presigned_urls(
+    object_name: str,
+    upload_id: str,
+    parts_count: int
+):
+    """Генерация presigned URLs для загрузки частей файла используя botocore"""
+    try:
+        print(f"Generating presigned URLs for: {object_name}, upload_id: {upload_id}, parts: {parts_count}")
+        presigned_urls = []
+
+        # Получаем endpoint URL
+        endpoint = settings.minio_endpoint
+        secure = settings.minio_secure
+        protocol = "https" if secure else "http"
+        host = endpoint if "://" in endpoint else f"{protocol}://{endpoint}"
+
+        # Формируем базовый URL без подписи
+        base_url = f"{host}/{BUCKET_NAME}/{object_name}"
+
+        for part_number in range(1, parts_count + 1):
+            # Добавляем query параметры для multipart upload
+            query_params = {
+                'uploadId': upload_id,
+                'partNumber': str(part_number)
+            }
+
+            # Формируем URL с параметрами
+            url = base_url + '?' + urlencode(query_params)
+
+            # Парсим URL для подписи
+            parsed_url = urlparse(url)
+
+            # Создаем AWS запрос для подписи
+            request = AWSRequest(
+                method='PUT',
+                url=url
+            )
+
+            # Создаем credentials для подписи
+            from botocore.credentials import Credentials
+            credentials = Credentials(
+                access_key=settings.minio_access_key,
+                secret_key=settings.minio_secret_key
+            )
+            signer = SigV4Auth(credentials, 's3', 'us-east-1')
+
+            # Подписываем запрос
+            signer.add_auth(request)
+
+            # Получаем подписанный URL
+            signed_url = request.url
+
+            presigned_urls.append({
+                "part_number": part_number,
+                "url": signed_url
+            })
+
+        print(f"Generated {len(presigned_urls)} presigned URLs")
+        return {"presigned_urls": presigned_urls}
+    except Exception as err:
+        print(f"Presigned URLs error: {err}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(err))
 
 @app.post("/multipart/upload-part")
