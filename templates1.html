@@ -47,13 +47,18 @@
         .content {
             padding: 30px;
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 30px;
         }
 
         @media (max-width: 768px) {
             .content {
                 grid-template-columns: 1fr;
+            }
+
+            .btn {
+                font-size: 0.85em;
+                padding: 8px 15px;
             }
         }
 
@@ -62,6 +67,7 @@
             border-radius: 10px;
             padding: 25px;
             border: 1px solid #e9ecef;
+            min-width: 0; /* не позволяем содержимому растягивать колонку */
         }
 
         .section h2 {
@@ -166,8 +172,7 @@
             padding: 15px;
             margin-bottom: 10px;
             display: flex;
-            justify-content: space-between;
-            align-items: center;
+            flex-direction: column;
             transition: all 0.3s ease;
         }
 
@@ -177,23 +182,41 @@
         }
 
         .file-info {
-            flex: 1;
+            width: 100%;
+            margin-bottom: 15px;
+            overflow: hidden;
         }
 
         .file-name {
             font-weight: 600;
             color: #2c3e50;
             margin-bottom: 5px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            width: 100%;
         }
 
         .file-meta {
             font-size: 0.85em;
             color: #7f8c8d;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            width: 100%;
         }
 
         .file-actions {
             display: flex;
             gap: 10px;
+            flex-wrap: wrap;
+            width: 100%;
+        }
+
+        .file-actions .btn {
+            padding: 8px 15px;
+            font-size: 0.9em;
+            white-space: nowrap;
         }
 
         .message {
@@ -320,6 +343,41 @@
             margin-right: 8px;
             font-weight: bold;
         }
+
+        .upload-details {
+            margin-top: 10px;
+            font-size: 0.9em;
+            color: #666;
+        }
+
+        .part-list {
+            max-height: 200px;
+            overflow-y: auto;
+            margin-top: 10px;
+            padding: 10px;
+            background: white;
+            border-radius: 5px;
+        }
+
+        .part-item {
+            display: flex;
+            align-items: center;
+            padding: 5px;
+            margin: 3px 0;
+            font-size: 0.85em;
+        }
+
+        .part-item.success {
+            color: #155724;
+        }
+
+        .part-item.uploading {
+            color: #0c5460;
+        }
+
+        .part-item.pending {
+            color: #95a5a6;
+        }
     </style>
 </head>
 <body>
@@ -357,6 +415,7 @@
                         <div class="progress-fill" id="progressFill" style="width: 0%">0%</div>
                     </div>
                     <div id="uploadStatus" class="upload-status"></div>
+                    <div id="partList" class="part-list"></div>
                 </div>
 
                 <div id="uploadMessage"></div>
@@ -392,10 +451,12 @@
         const loadingFiles = document.getElementById('loadingFiles');
         const startUploadBtn = document.getElementById('startUploadBtn');
         const cancelUploadBtn = document.getElementById('cancelUploadBtn');
+        const partList = document.getElementById('partList');
 
         // Переменные состояния
         let currentFile = null;
         let currentUploadId = null;
+        let currentObjectName = null;
         let uploadedParts = [];
         let isUploading = false;
         const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB chunks
@@ -426,36 +487,12 @@
             showMessage(`✅ Выбран файл: ${currentFile.name}<br>Размер: ${formatFileSize(currentFile.size)}`, 'info');
         }
 
-         // ФУНКЦИЯ: Загрузка части через presigned URL напрямую в MinIO
-        async function uploadPart(partNumber, chunk, presignedUrl) {
-            console.log(`Uploading part ${partNumber} via presigned URL`);
-
-            const response = await fetch(presignedUrl, {
-                method: 'PUT',
-                body: chunk,
-                headers: {
-                    'Content-Type': 'application/octet-stream'
-                }
-            });
-
-            if (!response.ok) {
-                const errorText = await response.text();
-                throw new Error(`Ошибка загрузки части ${partNumber}: ${response.statusText} - ${errorText}`);
-            }
-
-            // Получаем ETag из заголовка ответа
-            const etag = response.headers.get('ETag') || response.headers.get('etag') || '';
-            // Убираем кавычки из ETag если они есть
-            const cleanEtag = etag.replace(/"/g, '');
-
-            console.log(`Part ${partNumber} uploaded successfully, ETag: ${cleanEtag}`);
-            return cleanEtag;
-        }
-
-        // ОБНОВЛЕННАЯ функция загрузки
+        // Начало multipart загрузки
         async function startMultipartUpload() {
-            if (!currentFile) {
-                showMessage('❌ Файл не выбран', 'error');
+            if (!currentFile) return;
+
+            if (isUploading) {
+                showMessage('⚠️ Загрузка уже выполняется', 'warning');
                 return;
             }
 
@@ -464,210 +501,217 @@
                 startUploadBtn.disabled = true;
                 cancelUploadBtn.style.display = 'inline-block';
                 progressContainer.style.display = 'block';
+                uploadMessage.innerHTML = '';
 
-                // 1. Инициализация multipart upload
-                showMessage('⏳ Инициализация загрузки...', 'info');
+                const objectName = `${Date.now()}_${currentFile.name}`;
+                currentObjectName = objectName;
+
+                // Шаг 1: Инициируем multipart upload
+                showMessage('🔄 Инициирование загрузки...', 'info');
+
                 const initiateResponse = await fetch('/multipart/initiate', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        object_name: currentFile.name
-                    })
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({object_name: objectName})
                 });
 
                 if (!initiateResponse.ok) {
-                    const errorData = await initiateResponse.json();
-                    throw new Error(errorData.detail || 'Ошибка инициализации загрузки');
+                    throw new Error('Ошибка при инициировании загрузки');
                 }
 
-                const initiateData = await initiateResponse.json();
-                currentUploadId = initiateData.upload_id;
-                console.log('Upload ID:', currentUploadId);
-                showMessage(`✅ Инициализация успешна`, 'success');
+                const initiateResult = await initiateResponse.json();
+                currentUploadId = initiateResult.upload_id;
+                currentObjectName = objectName;
 
-                // 2. Расчет количества частей
-                const partsCount = Math.ceil(currentFile.size / CHUNK_SIZE);
-                showMessage(`📦 Файл разделен на ${partsCount} частей`, 'info');
-                console.log('Parts count:', partsCount, 'File size:', currentFile.size);
+                // Шаг 2: Разбиваем файл на части
+                const totalParts = Math.ceil(currentFile.size / CHUNK_SIZE);
+                uploadedParts = [];
 
-                // 3. Получение presigned URLs для загрузки
-                showMessage('🔑 Получение ссылок для загрузки...', 'info');
-                const presignedUrlsResponse = await fetch(
-                    `/multipart/presigned-urls?object_name=${encodeURIComponent(currentFile.name)}&upload_id=${currentUploadId}&parts_count=${partsCount}`
+                // Инициализируем список частей
+                initializePartList(totalParts);
+                updateProgress(0, `Подготовка к загрузке ${totalParts} частей...`);
+
+                // Шаг 3: Получаем presigned URLs
+                showMessage('🔄 Получение URLs для загрузки...', 'info');
+
+                const urlsResponse = await fetch(
+                    `/multipart/presigned-urls?object_name=${encodeURIComponent(objectName)}&upload_id=${encodeURIComponent(currentUploadId)}&total_parts=${totalParts}`
                 );
 
-                if (!presignedUrlsResponse.ok) {
-                    const errorData = await presignedUrlsResponse.json();
-                    throw new Error(errorData.detail || 'Ошибка получения presigned URLs');
+                if (!urlsResponse.ok) {
+                    throw new Error('Ошибка при получении presigned URLs');
                 }
 
-                const presignedUrlsData = await presignedUrlsResponse.json();
-                const presignedUrls = presignedUrlsData.presigned_urls;
-                console.log('Presigned URLs received:', presignedUrls);
-                showMessage('✅ Ссылки получены. Начинаем загрузку частей...', 'info');
+                const urlsResult = await urlsResponse.json();
+                const presignedUrls = urlsResult.presigned_urls;
 
-                // 4. Загрузка частей через presigned URLs напрямую в MinIO
-                uploadedParts = [];
-                uploadStatus.innerHTML = '<strong>Статус загрузки частей:</strong>';
-
-                for (let partNumber = 1; partNumber <= partsCount; partNumber++) {
+                // Шаг 4: Загружаем каждую часть
+                for (let i = 0; i < totalParts; i++) {
                     if (!isUploading) {
-                        console.log('Upload cancelled by user');
-                        break;
+                        throw new Error('Загрузка отменена');
                     }
 
-                    const start = (partNumber - 1) * CHUNK_SIZE;
+                    const start = i * CHUNK_SIZE;
                     const end = Math.min(start + CHUNK_SIZE, currentFile.size);
                     const chunk = currentFile.slice(start, end);
+                    const partNumber = i + 1;
 
-                    // Обновление статуса
-                    const partStatus = document.createElement('div');
-                    partStatus.className = 'part-status uploading';
-                    partStatus.innerHTML = `<span class="status-icon">⏳</span> Часть ${partNumber}: загрузка...`;
-                    uploadStatus.appendChild(partStatus);
+                    updateProgress(
+                        (i / totalParts) * 100,
+                        `📤 Загрузка части ${partNumber}/${totalParts}...`,
+                        partNumber,
+                        totalParts
+                    );
+
+                    // Обновляем статус части
+                    updatePartStatus(partNumber, 'uploading');
+
+                    const url = presignedUrls[i].url;
 
                     try {
-                        console.log(`Starting upload of part ${partNumber}, size: ${chunk.size} bytes`);
+                        // Загружаем часть файла
+                        const uploadResponse = await fetch(url, {
+                            method: 'PUT',
+                            body: chunk,
+                            headers: {
+                                'Content-Type': 'application/octet-stream'
+                            }
+                        });
 
-                        // Находим presigned URL для этой части
-                        const partPresignedUrl = presignedUrls.find(url => url.part_number === partNumber);
-                        if (!partPresignedUrl) {
-                            throw new Error(`Presigned URL not found for part ${partNumber}`);
+                        if (!uploadResponse.ok) {
+                            throw new Error(`Ошибка загрузки части ${partNumber}`);
                         }
 
-                        // Загружаем часть через presigned URL
-                        const etag = await uploadPart(partNumber, chunk, partPresignedUrl.url);
+                        // Извлекаем ETag из заголовков ответа
+                        const etag = uploadResponse.headers.get('ETag') || '';
+                        const cleanEtag = etag.replace(/"/g, ''); // Удаляем кавычки
 
                         uploadedParts.push({
                             PartNumber: partNumber,
-                            ETag: etag
+                            ETag: cleanEtag
                         });
 
-                        console.log(`Part ${partNumber} completed, ETag: ${etag}`);
-                        partStatus.className = 'part-status success';
-                        partStatus.innerHTML = `<span class="status-icon">✅</span> Часть ${partNumber}: успешно`;
-
+                        updatePartStatus(partNumber, 'success');
                     } catch (error) {
-                        console.error(`Error uploading part ${partNumber}:`, error);
-                        partStatus.className = 'part-status error';
-                        partStatus.innerHTML = `<span class="status-icon">❌</span> Часть ${partNumber}: ошибка - ${error.message}`;
+                        updatePartStatus(partNumber, 'error');
                         throw error;
                     }
-
-                    // Обновление прогресса
-                    const progress = Math.round((partNumber / partsCount) * 100);
-                    progressFill.style.width = `${progress}%`;
-                    progressFill.textContent = `${progress}%`;
                 }
 
-                if (isUploading && uploadedParts.length === partsCount) {
-                    // 5. Завершение multipart upload
-                    showMessage('✅ Все части загружены. Завершение загрузки...', 'info');
-                    console.log('Completing upload with parts:', uploadedParts);
+                // Шаг 5: Завершаем multipart upload
+                updateProgress(95, '🔄 Объединение частей...');
 
-                    try {
-                        await completeMultipartUpload();
-                        showMessage('✅ Файл успешно загружен!', 'success');
-                    } catch (completeError) {
-                        console.error('Complete upload error:', completeError);
-                        showMessage(`❌ Ошибка завершения загрузки: ${completeError.message}`, 'error');
-                        await abortMultipartUpload();
-                    }
-
-                    resetUploadState();
-                    loadFiles();
-                } else if (!isUploading) {
-                    showMessage('⚠️ Загрузка отменена пользователем', 'warning');
-                    await abortMultipartUpload();
-                } else {
-                    throw new Error(`Загружено только ${uploadedParts.length} из ${partsCount} частей`);
-                }
-
-            } catch (error) {
-                console.error('Upload error:', error);
-                if (isUploading) {
-                    showMessage(`❌ Ошибка загрузки: ${error.message}`, 'error');
-                    await abortMultipartUpload();
-                }
-                resetUploadState();
-            }
-        }
-
-        // Завершение multipart upload - ИСПРАВЛЕННАЯ ВЕРСИЯ
-        async function completeMultipartUpload() {
-            console.log('Sending complete request with:', {
-                object_name: currentFile.name,
-                upload_id: currentUploadId,
-                parts: uploadedParts
-            });
-
-            const response = await fetch('/multipart/complete', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    object_name: currentFile.name,
-                    upload_id: currentUploadId,
-                    parts: uploadedParts
-                })
-            });
-
-            if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.detail || 'Ошибка завершения загрузки');
-            }
-
-            const result = await response.json();
-            console.log('Complete upload response:', result);
-        }
-
-        // Отмена multipart upload
-        async function abortMultipartUpload() {
-            if (!currentUploadId) return;
-
-            try {
-                console.log('Aborting upload:', currentUploadId);
-                const response = await fetch('/multipart/abort', {
+                const completeResponse = await fetch('/multipart/complete', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
+                    headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        object_name: currentFile.name,
-                        upload_id: currentUploadId
+                        object_name: objectName,
+                        upload_id: currentUploadId,
+                        parts: uploadedParts
                     })
                 });
 
-                if (response.ok) {
-                    showMessage('⚠️ Загрузка отменена', 'warning');
-                } else {
-                    const errorData = await response.json();
-                    console.error('Abort error:', errorData);
+                if (!completeResponse.ok) {
+                    const error = await completeResponse.json();
+                    throw new Error(`Ошибка завершения: ${error.detail}`);
                 }
+
+                updateProgress(100, '✅ Загрузка завершена успешно!');
+                showMessage('✅ Файл успешно загружен: ' + objectName, 'success');
+
+                // Обновляем список файлов
+                await loadFiles();
+
             } catch (error) {
-                console.error('Ошибка при отмене загрузки:', error);
+                console.error('Upload error:', error);
+                updateProgress(0, '❌ Ошибка загрузки');
+                showMessage('❌ Ошибка: ' + error.message, 'error');
+            } finally {
+                isUploading = false;
+                startUploadBtn.disabled = false;
+                cancelUploadBtn.style.display = 'none';
             }
         }
 
-        // Сброс состояния загрузки
-        function resetUploadState() {
-            currentFile = null;
-            currentUploadId = null;
-            uploadedParts = [];
+        // Отмена загрузки
+        async function cancelUpload() {
+            if (!confirm('Вы уверены, что хотите отменить загрузку?')) {
+                return;
+            }
+
+            try {
+                if (currentUploadId && currentObjectName) {
+                    showMessage('🔄 Отмена загрузки...', 'info');
+
+                    await fetch('/multipart/abort', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            object_name: currentObjectName,
+                            upload_id: currentUploadId
+                        })
+                    });
+
+                    showMessage('✅ Загрузка отменена', 'info');
+                }
+            } catch (error) {
+                console.error('Abort error:', error);
+                showMessage('⚠️ Ошибка при отмене: ' + error.message, 'warning');
+            }
+
             isUploading = false;
-            uploadControls.style.display = 'none';
-            progressContainer.style.display = 'none';
-            progressFill.style.width = '0%';
-            progressFill.textContent = '0%';
-            uploadStatus.innerHTML = '';
             startUploadBtn.disabled = false;
             cancelUploadBtn.style.display = 'none';
+            progressContainer.style.display = 'none';
+            updateProgress(0, 'Загрузка отменена');
         }
 
-        // Загрузка списка файлов (остальные функции остаются без изменений)
+        // Обновление прогресса загрузки
+        function updateProgress(percent, statusText, currentPart, totalParts) {
+            progressFill.style.width = `${percent}%`;
+            progressFill.textContent = `${Math.round(percent)}%`;
+
+            if (uploadStatus) {
+                let statusHtml = `<strong>${statusText}</strong>`;
+                if (currentPart && totalParts) {
+                    statusHtml += `<br>Часть ${currentPart} из ${totalParts}`;
+                }
+                uploadStatus.innerHTML = statusHtml;
+            }
+        }
+
+        // Инициализация списка частей
+        function initializePartList(totalParts) {
+            if (!partList) return;
+
+            let html = '<strong>Статус загрузки частей:</strong><br>';
+            for (let i = 1; i <= totalParts; i++) {
+                html += `<div class="part-item pending" id="part-${i}">⏳ Часть ${i} - Ожидание</div>`;
+            }
+            partList.innerHTML = html;
+        }
+
+        // Обновление статуса части
+        function updatePartStatus(partNumber, status) {
+            if (!partList) return;
+
+            const partElement = partList.querySelector(`#part-${partNumber}`);
+            if (!partElement) return;
+
+            const statusMap = {
+                'uploading': { icon: '🔄', text: 'Загрузка...', className: 'uploading' },
+                'success': { icon: '✅', text: 'Загружено', className: 'success' },
+                'error': { icon: '❌', text: 'Ошибка', className: 'error' },
+                'pending': { icon: '⏳', text: 'Ожидание', className: 'pending' }
+            };
+
+            const statusInfo = statusMap[status] || statusMap['pending'];
+            partElement.className = `part-item ${statusInfo.className}`;
+            partElement.innerHTML = `${statusInfo.icon} Часть ${partNumber} - ${statusInfo.text}`;
+        }
+
+
+        // Загрузка списка файлов
         async function loadFiles() {
             loadingFiles.style.display = 'block';
             fileList.innerHTML = '';

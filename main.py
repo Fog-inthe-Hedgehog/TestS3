@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import List
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+from fastapi.responses import HTMLResponse, Response
 from minio import Minio
 from minio.error import S3Error
 import uuid
@@ -27,17 +27,18 @@ minio_client = Minio(
     secure=settings.minio_secure
 )
 
-# Инициализация boto3 S3 клиента для генерации presigned URLs
+# Базовый bucket для приложения
+BUCKET_NAME = "my-app-bucket"
+
+# Инициализация boto3 клиента для presigned URLs
+endpoint_url = f"{'https' if settings.minio_secure else 'http'}://{settings.minio_endpoint}"
 s3_client = boto3.client(
     's3',
-    endpoint_url=f"{'https' if settings.minio_secure else 'http'}://{settings.minio_endpoint}",
+    endpoint_url=endpoint_url,
     aws_access_key_id=settings.minio_access_key,
     aws_secret_access_key=settings.minio_secret_key,
     config=Config(signature_version='s3v4')
 )
-
-# Базовый bucket для приложения
-BUCKET_NAME = "my-app-bucket"
 
 class Part(BaseModel):
     PartNumber: int
@@ -55,11 +56,10 @@ class AbortUploadRequest(BaseModel):
     object_name: str
     upload_id: str
 
-class UploadPartRequest(BaseModel):
+class PresignedUrlsRequest(BaseModel):
     object_name: str
     upload_id: str
-    part_number: int
-    file: UploadFile
+    total_parts: int
 
 @app.on_event("startup")
 async def startup_event():
@@ -82,200 +82,113 @@ async def root():
     return {"message": "MinIO FastAPI Example"}
 
 @app.post("/multipart/initiate")
-def initiate_multipart_upload(request: InitiateUploadRequest):
+async def initiate_multipart_upload(request: InitiateUploadRequest):
+    """Инициирует multipart upload и возвращает upload_id"""
     try:
-        print(f"Initiating multipart upload for: {request.object_name}")
-        upload_id = minio_client._create_multipart_upload(
-            bucket_name=BUCKET_NAME,
-            object_name=request.object_name,
-            headers={}
+        logger.info(f"Initiating multipart upload for: {request.object_name}")
+
+        # Инициируем multipart upload через boto3
+        response = s3_client.create_multipart_upload(
+            Bucket=BUCKET_NAME,
+            Key=request.object_name
         )
-        print(f"Upload initiated with ID: {upload_id}")
-        return {"upload_id": upload_id}
-    except S3Error as err:
-        print(f"Initiate error: {err}")
+        upload_id = response['UploadId']
+
+        logger.info(f"Upload initiated with ID: {upload_id}")
+        return {
+            "upload_id": upload_id,
+            "object_name": request.object_name
+        }
+    except Exception as err:
+        logger.error(f"Initiate error: {err}")
         raise HTTPException(status_code=500, detail=str(err))
+
 
 @app.get("/multipart/presigned-urls")
-def get_presigned_urls(
-    object_name: str,
-    upload_id: str,
-    parts_count: int
+async def get_presigned_urls(
+    object_name: str = Query(..., description="Имя объекта для загрузки"),
+    upload_id: str = Query(..., description="ID загрузки"),
+    total_parts: int = Query(..., description="Общее количество частей")
 ):
-    """Генерация presigned URLs для загрузки частей файла используя botocore"""
+    """Возвращает presigned URLs для загрузки каждой части файла"""
     try:
-        print(f"Generating presigned URLs for: {object_name}, upload_id: {upload_id}, parts: {parts_count}")
+        logger.info(f"Generating presigned URLs for {total_parts} parts")
+
         presigned_urls = []
-
-        # Получаем endpoint URL
-        endpoint = settings.minio_endpoint
-        secure = settings.minio_secure
-        protocol = "https" if secure else "http"
-        host = endpoint if "://" in endpoint else f"{protocol}://{endpoint}"
-
-        # Формируем базовый URL без подписи
-        base_url = f"{host}/{BUCKET_NAME}/{object_name}"
-
-        for part_number in range(1, parts_count + 1):
-            # Добавляем query параметры для multipart upload
-            query_params = {
-                'uploadId': upload_id,
-                'partNumber': str(part_number)
-            }
-
-            # Формируем URL с параметрами
-            url = base_url + '?' + urlencode(query_params)
-
-            # Парсим URL для подписи
-            parsed_url = urlparse(url)
-
-            # Создаем AWS запрос для подписи
-            request = AWSRequest(
-                method='PUT',
-                url=url
+        for part_number in range(1, total_parts + 1):
+            # Генерируем presigned URL для каждой части
+            url = s3_client.generate_presigned_url(
+                'upload_part',
+                Params={
+                    'Bucket': BUCKET_NAME,
+                    'Key': object_name,
+                    'UploadId': upload_id,
+                    'PartNumber': part_number
+                },
+                ExpiresIn=3600  # URL действителен 1 час
             )
-
-            # Создаем credentials для подписи
-            from botocore.credentials import Credentials
-            credentials = Credentials(
-                access_key=settings.minio_access_key,
-                secret_key=settings.minio_secret_key
-            )
-            signer = SigV4Auth(credentials, 's3', 'us-east-1')
-
-            # Подписываем запрос
-            signer.add_auth(request)
-
-            # Получаем подписанный URL
-            signed_url = request.url
-
             presigned_urls.append({
                 "part_number": part_number,
-                "url": signed_url
+                "url": url
             })
 
-        print(f"Generated {len(presigned_urls)} presigned URLs")
+        logger.info(f"Generated {len(presigned_urls)} presigned URLs")
         return {"presigned_urls": presigned_urls}
+
     except Exception as err:
-        print(f"Presigned URLs error: {err}")
-        import traceback
-        traceback.print_exc()
+        logger.error(f"Presigned URLs error: {err}")
         raise HTTPException(status_code=500, detail=str(err))
 
-@app.post("/multipart/upload-part")
-async def upload_part(
-    object_name: str,
-    upload_id: str,
-    part_number: int,
-    file: UploadFile = File(...)
-):
-    """Загрузка одной части через сервер (решает проблему с CORS и ETag)"""
-    try:
-        print(f"Uploading part {part_number} for {object_name}")
-
-        # Читаем данные части
-        file_content = await file.read()
-
-        # Валидация размера части (минимум 5MB кроме последней части)
-        if len(file_content) < 5 * 1024 * 1024 and len(file_content) > 0:
-            print(f"Warning: Part {part_number} is smaller than 5MB ({len(file_content)} bytes)")
-
-        # Загружаем часть через MinIO клиент
-        etag = minio_client._upload_part(
-            bucket_name=BUCKET_NAME,
-            object_name=object_name,
-            upload_id=upload_id,
-            part_number=part_number,
-            data=io.BytesIO(file_content),
-            headers={}
-        )
-
-        print(f"Part {part_number} uploaded successfully, ETag: {etag}")
-        return {
-            "PartNumber": part_number,
-            "ETag": etag
-        }
-
-    except S3Error as err:
-        print(f"Upload part error: {err}")
-        raise HTTPException(status_code=500, detail=str(err))
-    except Exception as err:
-        print(f"Unexpected error in upload_part: {err}")
-        raise HTTPException(status_code=500, detail=str(err))
 
 @app.post("/multipart/complete")
-def complete_multipart_upload(request: CompleteUploadRequest):
+async def complete_multipart_upload(request: CompleteUploadRequest):
+    """Завершает multipart upload, объединяя все части в один файл"""
     try:
-        print(f"Completing upload: {request.upload_id}")
-        print(f"Parts received: {request.parts}")
+        logger.info(f"Completing multipart upload: {request.upload_id}")
 
-        # Сортируем части по номеру
-        sorted_parts = sorted(request.parts, key=lambda x: x.PartNumber)
+        # Конвертируем список частей в формат boto3
+        parts = [{'PartNumber': part.PartNumber, 'ETag': part.ETag} for part in request.parts]
 
-        # Форматируем части для MinIO
-        parts_info = {
-            "Parts": [{"PartNumber": p.PartNumber, "ETag": p.ETag} for p in sorted_parts]
+        # Завершаем multipart upload
+        response = s3_client.complete_multipart_upload(
+            Bucket=BUCKET_NAME,
+            Key=request.object_name,
+            UploadId=request.upload_id,
+            MultipartUpload={'Parts': parts}
+        )
+
+        logger.info(f"Multipart upload completed: {response['ETag']}")
+        return {
+            "message": "Multipart upload completed successfully",
+            "etag": response['ETag'],
+            "location": response.get('Location', '')
         }
 
-        result = minio_client._complete_multipart_upload(
-            bucket_name=BUCKET_NAME,
-            object_name=request.object_name,
-            upload_id=request.upload_id,
-            parts_info=parts_info
-        )
-
-        print("Upload completed successfully")
-        return {"message": "Multipart upload completed", "result": str(result)}
-    except S3Error as err:
-        print(f"Complete error: {err}")
-        # Если основная попытка не удалась, возвращаем ошибку
-        raise HTTPException(status_code=500, detail=f"Complete error: {err}")
-
-@app.post("/multipart/abort")
-def abort_multipart_upload(request: AbortUploadRequest):
-    try:
-        print(f"Aborting upload: {request.upload_id}")
-        minio_client._abort_multipart_upload(
-            bucket_name=BUCKET_NAME,
-            object_name=request.object_name,
-            upload_id=request.upload_id
-        )
-        print("Upload aborted successfully")
-        return {"message": "Multipart upload aborted"}
-    except S3Error as err:
-        print(f"Abort error: {err}")
+    except Exception as err:
+        logger.error(f"Complete multipart upload error: {err}")
         raise HTTPException(status_code=500, detail=str(err))
 
-#
-@app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
-    """Загрузка файла в MinIO"""
+
+@app.post("/multipart/abort")
+async def abort_multipart_upload(request: AbortUploadRequest):
+    """Отменяет multipart upload и удаляет все загруженные части"""
     try:
+        logger.info(f"Aborting multipart upload: {request.upload_id}")
 
-        original_filename = file.filename
-
-        # Читаем содержимое файла
-        file_content = await file.read()
-
-        # Загружаем в MinIO с оригинальным именем
-        minio_client.put_object(
-            bucket_name=BUCKET_NAME,
-            object_name=original_filename,
-            data=io.BytesIO(file_content),
-            length=len(file_content),
-            content_type=file.content_type
+        s3_client.abort_multipart_upload(
+            Bucket=BUCKET_NAME,
+            Key=request.object_name,
+            UploadId=request.upload_id
         )
 
-        return {
-            "filename": original_filename,
-            "original_name": file.filename,
-            "message": "Файл успешно загружен"
-        }
+        logger.info("Multipart upload aborted successfully")
+        return {"message": "Multipart upload aborted successfully"}
 
-    except S3Error as e:
-        raise HTTPException(status_code=500, detail=f"Ошибка MinIO: {e}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ошибка загрузки: {e}")
+    except Exception as err:
+        logger.error(f"Abort multipart upload error: {err}")
+        raise HTTPException(status_code=500, detail=str(err))
+
+
 
 @app.get("/files")
 async def list_files():
@@ -302,11 +215,11 @@ async def download_file(filename: str):
         response.close()
         response.release_conn()
 
-        return {
-            "filename": filename,
-            "content": file_content,
-            "content_type": "application/octet-stream"
-        }
+        return Response(
+            content=file_content,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f"attachment; filename={filename}"}
+        )
     except S3Error as e:
         raise HTTPException(status_code=404, detail="Файл не найден")
 
