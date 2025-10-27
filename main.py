@@ -62,7 +62,7 @@ async def read_root():
     with open("templates.html", "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
 
-@app.get("/")
+@app.get("/api")
 async def root():
     return {"message": "MinIO FastAPI Example"}
 
@@ -95,6 +95,10 @@ async def upload_part(
         # Читаем данные части
         file_content = await file.read()
 
+        # Валидация размера части (минимум 5MB кроме последней части)
+        if len(file_content) < 5 * 1024 * 1024 and len(file_content) > 0:
+            print(f"Warning: Part {part_number} is smaller than 5MB ({len(file_content)} bytes)")
+
         # Загружаем часть через MinIO клиент
         etag = minio_client._upload_part(
             bucket_name=BUCKET_NAME,
@@ -102,7 +106,7 @@ async def upload_part(
             upload_id=upload_id,
             part_number=part_number,
             data=io.BytesIO(file_content),
-            length=len(file_content)
+            headers={}
         )
 
         print(f"Part {part_number} uploaded successfully, ETag: {etag}")
@@ -143,21 +147,8 @@ def complete_multipart_upload(request: CompleteUploadRequest):
         return {"message": "Multipart upload completed", "result": str(result)}
     except S3Error as err:
         print(f"Complete error: {err}")
-        # Попробуем с фиктивными ETag если реальные не работают
-        try:
-            print("Trying with simple ETags...")
-            parts_info = {
-                "Parts": [{"PartNumber": p.PartNumber, "ETag": "simple-etag"} for p in sorted_parts]
-            }
-            minio_client._complete_multipart_upload(
-                bucket_name=BUCKET_NAME,
-                object_name=request.object_name,
-                upload_id=request.upload_id,
-                parts_info=parts_info
-            )
-            return {"message": "Multipart upload completed with simple ETags"}
-        except S3Error as err2:
-            raise HTTPException(status_code=500, detail=f"Complete error: {err}")
+        # Если основная попытка не удалась, возвращаем ошибку
+        raise HTTPException(status_code=500, detail=f"Complete error: {err}")
 
 @app.post("/multipart/abort")
 def abort_multipart_upload(request: AbortUploadRequest):
@@ -174,26 +165,28 @@ def abort_multipart_upload(request: AbortUploadRequest):
         print(f"Abort error: {err}")
         raise HTTPException(status_code=500, detail=str(err))
 
-# Остальные эндпоинты остаются без изменений...
+#
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
     """Загрузка файла в MinIO"""
     try:
-        file_extension = file.filename.split('.')[-1] if '.' in file.filename else ''
-        unique_filename = f"{uuid.uuid4()}.{file_extension}" if file_extension else str(uuid.uuid4())
 
+        original_filename = file.filename
+
+        # Читаем содержимое файла
         file_content = await file.read()
 
+        # Загружаем в MinIO с оригинальным именем
         minio_client.put_object(
             bucket_name=BUCKET_NAME,
-            object_name=unique_filename,
+            object_name=original_filename,
             data=io.BytesIO(file_content),
             length=len(file_content),
             content_type=file.content_type
         )
 
         return {
-            "filename": unique_filename,
+            "filename": original_filename,
             "original_name": file.filename,
             "message": "Файл успешно загружен"
         }
