@@ -20,5 +20,23 @@ services:
       timeout: 20s
       retries: 3
 
+  nginx:
+    build:
+      context: .
+      dockerfile: Dockerfile-nginx
+    container_name: nginx
+    ports:
+      - "80:80"
+    depends_on:
+      - minio
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    # Provide network access to host FastAPI at 127.0.0.1:8000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
 volumes:
   minio_data:
