@@ -509,7 +509,7 @@
                 // Шаг 1: Инициируем multipart upload
                 showMessage('🔄 Инициирование загрузки...', 'info');
 
-                const initiateResponse = await fetch('/multipart/initiate', {
+                const initiateResponse = await fetch('/api/multipart/initiate', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({object_name: objectName})
@@ -535,7 +535,7 @@
                 showMessage('🔄 Получение URLs для загрузки...', 'info');
 
                 const urlsResponse = await fetch(
-                    `/multipart/presigned-urls?object_name=${encodeURIComponent(objectName)}&upload_id=${encodeURIComponent(currentUploadId)}&total_parts=${totalParts}`
+                    `/api/multipart/presigned-urls?object_name=${encodeURIComponent(objectName)}&upload_id=${encodeURIComponent(currentUploadId)}&total_parts=${totalParts}`
                 );
 
                 if (!urlsResponse.ok) {
@@ -601,7 +601,7 @@
                 // Шаг 5: Завершаем multipart upload
                 updateProgress(95, '🔄 Объединение частей...');
 
-                const completeResponse = await fetch('/multipart/complete', {
+                const completeResponse = await fetch('/api/multipart/complete', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
@@ -643,7 +643,7 @@
                 if (currentUploadId && currentObjectName) {
                     showMessage('🔄 Отмена загрузки...', 'info');
 
-                    await fetch('/multipart/abort', {
+                    await fetch('/api/multipart/abort', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
                         body: JSON.stringify({
@@ -717,7 +717,7 @@
             fileList.innerHTML = '';
 
             try {
-                const response = await fetch('/files');
+                const response = await fetch('/api/files');
                 const result = await response.json();
 
                 if (response.ok) {
@@ -772,7 +772,7 @@
         // Скачивание файла
         async function downloadFile(filename) {
             try {
-                const response = await fetch(`/download/${encodeURIComponent(filename)}`);
+                const response = await fetch(`/api/download/${filename}`);
 
                 if (response.ok) {
                     const blob = await response.blob();
@@ -798,7 +798,7 @@
         // Получение временной ссылки
         async function getPresignedUrl(filename) {
             try {
-                const response = await fetch(`/presigned-url/${encodeURIComponent(filename)}`);
+                const response = await fetch(`/api/presigned-url/${filename}`);
                 const result = await response.json();
 
                 if (response.ok) {
@@ -820,7 +820,7 @@
             }
 
             try {
-                const response = await fetch(`/files/${encodeURIComponent(filename)}`, {
+                const response = await fetch(`/api/files/${filename}`, {
                     method: 'DELETE'
                 });
 

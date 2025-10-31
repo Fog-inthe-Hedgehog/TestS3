@@ -81,7 +81,7 @@ async def read_root():
 async def root():
     return {"message": "MinIO FastAPI Example"}
 
-@app.post("/multipart/initiate")
+@app.post("/api/multipart/initiate")
 async def initiate_multipart_upload(request: InitiateUploadRequest):
     """Инициирует multipart upload и возвращает upload_id"""
     try:
@@ -104,7 +104,7 @@ async def initiate_multipart_upload(request: InitiateUploadRequest):
         raise HTTPException(status_code=500, detail=str(err))
 
 
-@app.get("/multipart/presigned-urls")
+@app.get("/api/multipart/presigned-urls")
 async def get_presigned_urls(
     object_name: str = Query(..., description="Имя объекта для загрузки"),
     upload_id: str = Query(..., description="ID загрузки"),
@@ -140,7 +140,7 @@ async def get_presigned_urls(
         raise HTTPException(status_code=500, detail=str(err))
 
 
-@app.post("/multipart/complete")
+@app.post("/api/multipart/complete")
 async def complete_multipart_upload(request: CompleteUploadRequest):
     """Завершает multipart upload, объединяя все части в один файл"""
     try:
@@ -169,7 +169,7 @@ async def complete_multipart_upload(request: CompleteUploadRequest):
         raise HTTPException(status_code=500, detail=str(err))
 
 
-@app.post("/multipart/abort")
+@app.post("/api/multipart/abort")
 async def abort_multipart_upload(request: AbortUploadRequest):
     """Отменяет multipart upload и удаляет все загруженные части"""
     try:
@@ -190,7 +190,7 @@ async def abort_multipart_upload(request: AbortUploadRequest):
 
 
 
-@app.get("/files")
+@app.get("/api/files")
 async def list_files():
     """Список всех файлов в bucket"""
     try:
@@ -206,7 +206,7 @@ async def list_files():
     except S3Error as e:
         raise HTTPException(status_code=500, detail=f"Ошибка MinIO: {e}")
 
-@app.get("/download/{filename}")
+@app.get("/api/download/{filename}")
 async def download_file(filename: str):
     """Скачивание файла из MinIO"""
     try:
@@ -223,16 +223,18 @@ async def download_file(filename: str):
     except S3Error as e:
         raise HTTPException(status_code=404, detail="Файл не найден")
 
-@app.delete("/files/{filename}")
+
+@app.delete("/api/files/{filename}")
 async def delete_file(filename: str):
     """Удаление файла из MinIO"""
+    logger.info(f"AAAAAAAAAAAAAAAAAA Deleting file: {filename}")
     try:
         minio_client.remove_object(BUCKET_NAME, filename)
         return {"message": f"Файл {filename} удален"}
     except S3Error as e:
         raise HTTPException(status_code=404, detail="Файл не найден")
 
-@app.get("/presigned-url/{filename}")
+@app.get("/api/presigned-url/{filename}")
 async def get_presigned_url(filename: str, expires: int = 3600):
     """Генерация presigned URL для временного доступа к файлу"""
     try:

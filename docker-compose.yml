@@ -34,6 +34,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    volumes:
+      - /home/foggy/Work/TestS3/templates1.html:/usr/share/nginx/html/index.html:ro
     # Provide network access to host FastAPI at 127.0.0.1:8000
     extra_hosts:
       - "host.docker.internal:host-gateway"
